@@ -2,7 +2,7 @@
 ; Per-user installation: no administrator privileges required.
 #define MyAppName "Performans"
 #ifndef MyAppVersion
-  #define MyAppVersion "0.2.2"
+  #define MyAppVersion "0.2.3"
 #endif
 #define MyAppPublisher "Umay"
 #define MyAppExeName "Performans.exe"
@@ -48,4 +48,6 @@ Name: "{autoprograms}\Umay\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Wor
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
+; The main EXE requests requireAdministrator. ShellExecute with "runas"
+; prompts for UAC; plain CreateProcess fails with Windows error 740.
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Verb: "runas"; Flags: postinstall shellexec skipifsilent nowait

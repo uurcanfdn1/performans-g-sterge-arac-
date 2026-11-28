@@ -52,7 +52,7 @@ jobs:
           if (-not $compiler -or -not (Test-Path -LiteralPath $compiler)) {
             throw "Inno Setup compiler ISCC.exe not found"
           }
-          $version = '0.2.2'
+          $version = '0.2.3'
           if ($env:GITHUB_REF -match '^refs/tags/v(\d+\.\d+\.\d+)$') {
             $version = $Matches[1]
           }
@@ -82,6 +82,14 @@ jobs:
           if ($u.ExitCode -ne 0) { throw "Uninstaller failed with exit code $($u.ExitCode)" }
           if (Test-Path -LiteralPath (Join-Path $installDir 'Performans.exe')) { throw "Uninstall did not remove the application" }
 
+      - name: Verify post-install launch requests elevation
+        shell: pwsh
+        run: |
+          $runLine = @(Get-Content 'installer/setup.iss' | Where-Object { $_ -match '^Filename:.*\{#MyAppExeName\}' -and $_ -match 'Flags:' })
+          if ($runLine.Count -ne 1 -or $runLine[0] -notmatch 'Verb: "runas"' -or $runLine[0] -notmatch '\bshellexec\b') {
+            throw 'Installer must launch the requireAdministrator app with ShellExecute runas (Windows error 740 prevention)'
+          }
+
       - name: Upload installer and portable artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -99,7 +107,7 @@ jobs:
         run: |
           $releases = gh release list --repo $env:GITHUB_REPOSITORY --json tagName --limit 100 | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) { throw 'GitHub releases could not be listed' }
-          if (@($releases.tagName) -contains 'v0.2.2') {
+          if (@($releases.tagName) -contains 'v0.2.3') {
             "create=false" >> $env:GITHUB_OUTPUT
           } else {
             "create=true" >> $env:GITHUB_OUTPUT
@@ -109,18 +117,37 @@ jobs:
         if: github.ref == 'refs/heads/main' && steps.setup_release.outputs.create == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.2.2
+          tag_name: v0.2.3
           target_commitish: main
-          name: v0.2.2 - Windows Setup
+          name: v0.2.3 - Windows Setup (hata 740 düzeltmesi)
           body: |
             Windows için kurulum sihirbazı.
 
             Önerilen indirme: **Performans-Setup.exe** — klasör seçme, Başlat menüsü ve isteğe bağlı masaüstü kısayolu, kaldırma ve kurulum sonunda başlatma.
 
             Alternatif: **Performans.exe** — kurulum gerektirmeyen taşınabilir sürüm.
+
+            Bu sürüm, kurulum sonunda başlatırken oluşan **Windows hata 740** sorununu giderir; yönetici onayı istenebilir.
           files: |
             dist/Performans-Setup.exe
             Performans.exe
+
+      - name: Remove superseded v0.2.2 release and tag
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $releases = @(gh release list --repo $env:GITHUB_REPOSITORY --json tagName --limit 100 | ConvertFrom-Json)
+          if ($LASTEXITCODE -ne 0) { throw 'Could not verify published releases' }
+          if (@($releases.tagName) -notcontains 'v0.2.3') {
+            throw 'Refusing to remove v0.2.2: replacement v0.2.3 release is missing'
+          }
+          if (@($releases.tagName) -contains 'v0.2.2') {
+            gh release delete v0.2.2 --repo $env:GITHUB_REPOSITORY --yes --cleanup-tag
+            if ($LASTEXITCODE -ne 0) { throw 'Could not delete superseded v0.2.2 release' }
+          }
 
       - name: Publish future tagged releases
         if: startsWith(github.ref, 'refs/tags/v')
