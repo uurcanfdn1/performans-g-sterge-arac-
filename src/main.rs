@@ -1520,9 +1520,11 @@ mod tests {
                 ));
             }
             for _ in 0..3 {
-                let _ = ctx.run_ui(egui::RawInput {
+                let mut output = ctx.run_ui(egui::RawInput {
                     screen_rect: Some(viewport), ..Default::default()
                 }, |ui| app.draw_window(ui, &ctx));
+                // Headless tests do not have a renderer to apply texture changes.
+                output.textures_delta.clear();
             }
             let area = ctx.memory(|m| m.area_rect(egui::Id::unique("appearance_settings"))).unwrap();
             assert!(viewport.contains_rect(area), "tab {tab}, settings rect: {area:?}");
