@@ -1,0 +1,131 @@
+name: Windows build and release
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Run tests
+        shell: pwsh
+        run: |
+          $env:PERFORMANS_TEST_NO_UAC = '1'
+          cargo test --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "Cargo tests failed" }
+
+      - name: Build portable EXE
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc
+
+      - name: Prepare portable executable
+        shell: pwsh
+        run: Copy-Item -LiteralPath "target/x86_64-pc-windows-msvc/release/performans.exe" -Destination "Performans.exe"
+
+      - name: Compile Windows installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path -LiteralPath $compiler)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed" }
+          }
+          if (-not (Test-Path -LiteralPath $compiler)) {
+            $compiler = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          }
+          if (-not $compiler -or -not (Test-Path -LiteralPath $compiler)) {
+            throw "Inno Setup compiler ISCC.exe not found"
+          }
+          $version = '0.2.2'
+          if ($env:GITHUB_REF -match '^refs/tags/v(\d+\.\d+\.\d+)$') {
+            $version = $Matches[1]
+          }
+          & $compiler "/DMyAppVersion=$version" "installer\setup.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed" }
+          if (-not (Test-Path 'dist\Performans-Setup.exe')) { throw "Installer EXE not produced" }
+
+      - name: Test installation, shortcuts and uninstallation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Resolve-Path 'dist\Performans-Setup.exe').Path
+          $installDir = Join-Path $env:RUNNER_TEMP 'performans-test'
+          $startLink = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Umay\Performans.lnk'
+          $desktopLink = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Performans.lnk'
+          $installArgs = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$installDir",'/TASKS=desktopicon')
+          $p = Start-Process -FilePath $setup -ArgumentList $installArgs -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer failed with exit code $($p.ExitCode)" }
+          if (-not (Test-Path -LiteralPath (Join-Path $installDir 'Performans.exe'))) {
+            throw "Installed application EXE is missing"
+          }
+          if (-not (Test-Path -LiteralPath $startLink)) { throw "Start Menu shortcut is missing" }
+          if (-not (Test-Path -LiteralPath $desktopLink)) { throw "Desktop shortcut is missing" }
+          $uninstaller = Join-Path $installDir 'unins000.exe'
+          if (-not (Test-Path -LiteralPath $uninstaller)) { throw "Uninstaller is missing" }
+          $u = Start-Process -FilePath $uninstaller -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "Uninstaller failed with exit code $($u.ExitCode)" }
+          if (Test-Path -LiteralPath (Join-Path $installDir 'Performans.exe')) { throw "Uninstall did not remove the application" }
+
+      - name: Upload installer and portable artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Performans-Windows
+          path: |
+            dist/Performans-Setup.exe
+            Performans.exe
+
+      - name: Check first setup release
+        id: setup_release
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $releases = gh release list --repo $env:GITHUB_REPOSITORY --json tagName --limit 100 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub releases could not be listed' }
+          if (@($releases.tagName) -contains 'v0.2.2') {
+            "create=false" >> $env:GITHUB_OUTPUT
+          } else {
+            "create=true" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Publish initial setup release
+        if: github.ref == 'refs/heads/main' && steps.setup_release.outputs.create == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.2.2
+          target_commitish: main
+          name: v0.2.2 - Windows Setup
+          body: |
+            Windows için kurulum sihirbazı.
+
+            Önerilen indirme: **Performans-Setup.exe** — klasör seçme, Başlat menüsü ve isteğe bağlı masaüstü kısayolu, kaldırma ve kurulum sonunda başlatma.
+
+            Alternatif: **Performans.exe** — kurulum gerektirmeyen taşınabilir sürüm.
+          files: |
+            dist/Performans-Setup.exe
+            Performans.exe
+
+      - name: Publish future tagged releases
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Performans-Setup.exe
+            Performans.exe
