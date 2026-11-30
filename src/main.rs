@@ -131,6 +131,10 @@ fn decode_background(path: &Path) -> Result<egui::ColorImage, String> {
     limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
     let image = reader.decode().map_err(|e| e.to_string())?;
+    prepare_background(image)
+}
+
+fn prepare_background(image: image::DynamicImage) -> Result<egui::ColorImage, String> {
     // Yüksek DPI için 2x çözünürlük yeterli; görüntüyü önce merkezden kırp.
     let (width, height) = (image.width(), image.height());
     let target_w = (WIDTH * 2.0) as u32;
@@ -1501,14 +1505,13 @@ mod tests {
 
     #[test]
     fn image_cover_crops_center_and_limits_texture_size() {
-        let dir = TestDirectory::new();
-        let path = dir.0.join("wide.png");
         let mut image = image::RgbaImage::from_pixel(400, 100, image::Rgba([255, 0, 0, 255]));
         for y in 0..100 {
             for x in 130..270 { image.put_pixel(x, y, image::Rgba([0, 255, 0, 255])); }
         }
-        image.save(&path).unwrap();
-        let texture = decode_background(&path).unwrap();
+        // Test the image transformation in memory; filesystem temp paths are
+        // not reliable on every Windows CI runner.
+        let texture = prepare_background(image::DynamicImage::ImageRgba8(image)).unwrap();
         assert_eq!(texture.size, [680, 560]);
         assert!(texture.pixels.iter().all(|p| *p == Color32::GREEN));
     }
