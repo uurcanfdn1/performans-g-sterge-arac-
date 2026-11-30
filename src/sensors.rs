@@ -1,6 +1,6 @@
 //! Optional, read-only hardware sensor provider. ACPI thermal zones are not CPU cores.
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Default)]
@@ -38,7 +38,7 @@ impl SensorSampler {
         Self { connection: None, next: Instant::now(), cached: Readings::default() }
     }
 
-    pub fn sample(&mut self, enabled: bool) -> Readings {
+    pub fn sample(&mut self, enabled: bool, gpu_name: &str) -> Readings {
         if !enabled {
             self.connection = None;
             self.cached = Readings::default();
@@ -59,7 +59,7 @@ impl SensorSampler {
             ).ok()
         });
         if let Some(rows) = result {
-            self.cached = collect(rows);
+            self.cached = collect(rows, gpu_name);
         } else {
             self.connection = None;
             self.cached = Readings::default();
@@ -76,13 +76,11 @@ impl SensorSampler {
     }
 }
 
-fn collect(rows: Vec<Sensor>) -> Readings {
+fn collect(rows: Vec<Sensor>, gpu_name: &str) -> Readings {
     let mut readings = Readings::default();
     let mut package_temps = Vec::new();
     let mut cores = BTreeMap::new();
-    let mut gpu_ids = BTreeSet::new();
-    let mut gpu_temp = None;
-    let mut gpu_clock = None;
+    let mut gpus: BTreeMap<String, (Option<u32>, Option<u32>)> = BTreeMap::new();
     for row in rows {
         let Some(value) = row.value.filter(|v| v.is_finite()) else { continue; };
         let id = row.identifier.to_ascii_lowercase();
@@ -101,20 +99,36 @@ fn collect(rows: Vec<Sensor>) -> Readings {
         }
         if is_gpu {
             let group = id.split('/').take(3).collect::<Vec<_>>().join("/");
-            gpu_ids.insert(group);
+            let entry = gpus.entry(group).or_default();
             if row.sensor_type == "Temperature" && name == "gpu core" && (-30.0..=150.0).contains(&value) {
-                gpu_temp = Some(value.round().max(0.0) as u32);
+                entry.0 = Some(value.round().max(0.0) as u32);
             } else if row.sensor_type == "Clock" && name == "gpu core" && (0.0..=10000.0).contains(&value) {
-                gpu_clock = Some(value.round() as u32);
+                entry.1 = Some(value.round() as u32);
             }
         }
     }
     readings.cpu_temp = package_temps.into_iter().reduce(f32::max);
     readings.physical_core_temps = cores.into_values().collect();
-    // Avoid attributing sensors from another adapter to a PDH/NVML reading.
-    if gpu_ids.len() == 1 {
-        readings.gpu_temp = gpu_temp;
-        readings.gpu_mhz = gpu_clock;
+    if gpus.len() == 1 {
+        if let Some((temp, clock)) = gpus.into_values().next() {
+            readings.gpu_temp = temp;
+            readings.gpu_mhz = clock;
+        }
+    } else if gpus.len() > 1 {
+        let lower_gpu = gpu_name.to_ascii_lowercase();
+        let wanted_prefixes: &[&str] = if lower_gpu.contains("nvidia") || lower_gpu.contains("geforce") || lower_gpu.contains("rtx") || lower_gpu.contains("gtx") {
+            &["/gpu-nvidia", "/nvidiagpu"]
+        } else if lower_gpu.contains("amd") || lower_gpu.contains("radeon") {
+            &["/gpu-amd", "/atigpu"]
+        } else if lower_gpu.contains("intel") || lower_gpu.contains("arc") || lower_gpu.contains("uhd") || lower_gpu.contains("iris") {
+            &["/gpu-intel", "/intelgpu"]
+        } else {
+            &[]
+        };
+        if let Some((_, (temp, clock))) = gpus.into_iter().find(|(k, _)| wanted_prefixes.iter().any(|p| k.starts_with(p))) {
+            readings.gpu_temp = temp;
+            readings.gpu_mhz = clock;
+        }
     }
     readings
 }

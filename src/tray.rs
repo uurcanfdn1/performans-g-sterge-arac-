@@ -60,7 +60,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
     let restart = STATE.with(|slot| slot.borrow().as_ref().map(|s| (s.restart, s.icon)));
     if let Some((restart, icon)) = restart {
         if msg == restart {
-            unsafe { Shell_NotifyIconW(NIM_ADD, &data(hwnd, icon)); }
+            unsafe { let _ = Shell_NotifyIconW(NIM_ADD, &data(hwnd, icon)); }
             return LRESULT(0);
         }
     }
@@ -131,7 +131,7 @@ impl Drop for Tray {
     fn drop(&mut self) {
         STATE.with(|slot| {
             if let Some(state) = slot.borrow_mut().take() {
-                unsafe { Shell_NotifyIconW(NIM_DELETE, &data(self.hwnd, state.icon)); }
+                unsafe { let _ = Shell_NotifyIconW(NIM_DELETE, &data(self.hwnd, state.icon)); }
             }
         });
         unsafe { let _ = DestroyWindow(self.hwnd); }

@@ -26,6 +26,7 @@ mod osd;
 #[cfg(windows)]
 mod fps;
 #[cfg(windows)]
+mod gpu_vendors;
 mod sensors;
 #[cfg(windows)]
 mod tray;
@@ -316,6 +317,10 @@ struct GpuSampler {
     pdh: Option<pdh::PdhSampler>,
     #[cfg(windows)]
     adapter: Option<pdh::Adapter>,
+    #[cfg(windows)]
+    amd: Option<gpu_vendors::AmdAdl>,
+    #[cfg(windows)]
+    intel: Option<gpu_vendors::IntelIgcl>,
 }
 
 impl GpuSampler {
@@ -326,6 +331,10 @@ impl GpuSampler {
             pdh: pdh::PdhSampler::new(),
             #[cfg(windows)]
             adapter: pdh::Adapter::select(),
+            #[cfg(windows)]
+            amd: gpu_vendors::AmdAdl::new(),
+            #[cfg(windows)]
+            intel: gpu_vendors::IntelIgcl::new(),
         }
     }
 
@@ -372,6 +381,30 @@ impl GpuSampler {
                 }
                 values.gpu_temp = device.temperature(TemperatureSensor::Gpu).ok().or(values.gpu_temp);
                 values.gpu_mhz = device.clock_info(nvml_wrapper::enum_wrappers::device::Clock::Graphics).ok().or(values.gpu_mhz);
+            }
+        }
+        #[cfg(windows)]
+        if let Some(adapter) = &self.adapter {
+            if adapter.vendor == 0x1002 {
+                if let Some(amd) = &self.amd {
+                    let r = amd.sample();
+                    if let Some(usage) = r.usage {
+                        values.gpu = usage;
+                        values.gpu_available = true;
+                    }
+                    values.gpu_temp = r.temp.or(values.gpu_temp);
+                    values.gpu_mhz = r.mhz.or(values.gpu_mhz);
+                }
+            } else if adapter.vendor == 0x8086 {
+                if let Some(intel) = &self.intel {
+                    let r = intel.sample();
+                    if let Some(usage) = r.usage {
+                        values.gpu = usage;
+                        values.gpu_available = true;
+                    }
+                    values.gpu_temp = r.temp.or(values.gpu_temp);
+                    values.gpu_mhz = r.mhz.or(values.gpu_mhz);
+                }
             }
         }
         values.vram = percent(values.vram_used, values.vram_total);
@@ -440,7 +473,7 @@ fn spawn_sampler(shared: Arc<Mutex<SharedSamples>>, context: egui::Context, live
                     sample.fps = Some(rate);
                     sample.frame_ms = Some(ms);
                 }
-                let extra = sensors.sample(osd_enabled.load(Ordering::Relaxed));
+                let extra = sensors.sample(osd_enabled.load(Ordering::Relaxed), &sample.gpu_name);
                 sample.cpu_temp = extra.cpu_temp;
                 sample.acpi_temp = extra.acpi_temp;
                 sample.physical_core_temps = extra.physical_core_temps;
@@ -1335,7 +1368,7 @@ mod pdh {
             let mut engines = HashMap::<String, f64>::new();
             for (name, value) in self.read_values(self.engine) {
                 let lower = name.to_ascii_lowercase();
-                if !lower.contains(adapter_key) || !lower.ends_with("_engtype_3d") { continue; }
+                if !lower.contains(adapter_key) { continue; }
                 let key = lower.find("_luid_").map_or(lower.as_str(), |i| &lower[i..]);
                 *engines.entry(key.to_owned()).or_default() += value.max(0.0);
             }

@@ -2,11 +2,11 @@
 ; Per-user installation: no administrator privileges required.
 #define MyAppName "Performans"
 #ifndef MyAppVersion
-  #define MyAppVersion "0.2.3"
+  #define MyAppVersion "0.2.4"
 #endif
 #define MyAppPublisher "Umay"
 #define MyAppExeName "Performans.exe"
-#define MyAppURL "https://github.com/uurcanfdn1/performans-g-sterge-arac-"
+#define MyAppURL "https://github.com/uurcanfdn1/performans-gosterge-araci"
 
 [Setup]
 AppId={{96B9670E-B175-4864-B6D5-2A6CA6363143}

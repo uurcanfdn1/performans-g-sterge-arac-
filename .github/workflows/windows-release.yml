@@ -52,9 +52,11 @@ jobs:
           if (-not $compiler -or -not (Test-Path -LiteralPath $compiler)) {
             throw "Inno Setup compiler ISCC.exe not found"
           }
-          $version = '0.2.3'
-          if ($env:GITHUB_REF -match '^refs/tags/v(\d+\.\d+\.\d+)$') {
-            $version = $Matches[1]
+          $match = Select-String -Path 'Cargo.toml' -Pattern '^version = "(\d+\.\d+\.\d+)"$' | Select-Object -First 1
+          if (-not $match) { throw "Cargo.toml package version not found" }
+          $version = $match.Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF -match '^refs/tags/v(\d+\.\d+\.\d+)$' -and $Matches[1] -ne $version) {
+            throw "Tag version does not match Cargo.toml"
           }
           & $compiler "/DMyAppVersion=$version" "installer\setup.iss"
           if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed" }
@@ -90,6 +92,19 @@ jobs:
             throw 'Installer must launch the requireAdministrator app with ShellExecute runas (Windows error 740 prevention)'
           }
 
+      - name: Generate SHA-256 checksum manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @('dist/Performans-Setup.exe', 'Performans.exe')
+          $lines = foreach ($file in $files) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing release file: $file" }
+            $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $([IO.Path]::GetFileName($file))"
+          }
+          $lines | Set-Content -LiteralPath 'dist/SHA256SUMS.txt' -Encoding ascii
+          Get-Content -LiteralPath 'dist/SHA256SUMS.txt'
+
       - name: Upload installer and portable artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -97,56 +112,25 @@ jobs:
           path: |
             dist/Performans-Setup.exe
             Performans.exe
+            dist/SHA256SUMS.txt
 
-      - name: Check first setup release
-        id: setup_release
-        if: github.ref == 'refs/heads/main'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $releases = gh release list --repo $env:GITHUB_REPOSITORY --json tagName --limit 100 | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0) { throw 'GitHub releases could not be listed' }
-          if (@($releases.tagName) -contains 'v0.2.3') {
-            "create=false" >> $env:GITHUB_OUTPUT
-          } else {
-            "create=true" >> $env:GITHUB_OUTPUT
-          }
-
-      - name: Publish initial setup release
-        if: github.ref == 'refs/heads/main' && steps.setup_release.outputs.create == 'true'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v0.2.3
-          target_commitish: main
-          name: v0.2.3 - Windows Setup (hata 740 düzeltmesi)
-          body: |
-            Windows için kurulum sihirbazı.
-
-            Önerilen indirme: **Performans-Setup.exe** — klasör seçme, Başlat menüsü ve isteğe bağlı masaüstü kısayolu, kaldırma ve kurulum sonunda başlatma.
-
-            Alternatif: **Performans.exe** — kurulum gerektirmeyen taşınabilir sürüm.
-
-            Bu sürüm, kurulum sonunda başlatırken oluşan **Windows hata 740** sorununu giderir; yönetici onayı istenebilir.
-          files: |
-            dist/Performans-Setup.exe
-            Performans.exe
-
-      - name: Remove superseded v0.2.2 release and tag
+      - name: Publish versioned release on main
         if: github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $releases = @(gh release list --repo $env:GITHUB_REPOSITORY --json tagName --limit 100 | ConvertFrom-Json)
-          if ($LASTEXITCODE -ne 0) { throw 'Could not verify published releases' }
-          if (@($releases.tagName) -notcontains 'v0.2.3') {
-            throw 'Refusing to remove v0.2.2: replacement v0.2.3 release is missing'
-          }
-          if (@($releases.tagName) -contains 'v0.2.2') {
-            gh release delete v0.2.2 --repo $env:GITHUB_REPOSITORY --yes --cleanup-tag
-            if ($LASTEXITCODE -ne 0) { throw 'Could not delete superseded v0.2.2 release' }
+          $match = Select-String -Path 'Cargo.toml' -Pattern '^version = "(\d+\.\d+\.\d+)"$' | Select-Object -First 1
+          if (-not $match) { throw 'Cargo.toml version missing' }
+          $tag = "v$($match.Matches[0].Groups[1].Value)"
+          $releases = @(gh release list --repo "$env:GITHUB_REPOSITORY" --json tagName --limit 100 | ConvertFrom-Json)
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub releases could not be listed' }
+          if (@($releases | ForEach-Object { $_.tagName }) -contains $tag) {
+            Write-Host "Release $tag exists; preserving its original assets and tag."
+          } else {
+            gh release create $tag 'dist/Performans-Setup.exe' 'Performans.exe' 'dist/SHA256SUMS.txt' --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title "Performans $tag" --notes 'Windows 10/11 x64 performans izleyici. AMD ve Intel GPU sensor okumalarini ve donanim telemetrisini gelistirir. Performans-Setup.exe ile kurun veya tasinabilir Performans.exe dosyasini kullanin. Eski kullanici ayarlari korunur.' --latest
+            if ($LASTEXITCODE -ne 0) { throw "Failed to publish $tag" }
           }
 
       - name: Publish future tagged releases
@@ -156,3 +140,4 @@ jobs:
           files: |
             dist/Performans-Setup.exe
             Performans.exe
+            dist/SHA256SUMS.txt
