@@ -68,7 +68,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $setup = (Resolve-Path 'dist\Performans-Setup.exe').Path
           $installDir = Join-Path $env:RUNNER_TEMP 'performans-test'
-          $startLink = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Umay\Performans.lnk'
+          $startLink = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Performans.lnk'
           $desktopLink = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Performans.lnk'
           $installArgs = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$installDir",'/TASKS=desktopicon')
           $p = Start-Process -FilePath $setup -ArgumentList $installArgs -Wait -PassThru
